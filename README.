@@ -1,0 +1,61 @@
+# Ransomware-Resilient Cloud Data Recovery System
+
+```
+ransomware-resilient-recovery/
+├── README.md             this file
+├── requirements.txt
+├── docker-compose.yml    local MinIO (S3 + Object Lock)
+├── .env.example          copy to .env
+├── config.py             all settings (env-overridable)
+├── crypto_utils.py       AES-256-GCM, HKDF, SHA-256, Shannon entropy
+├── monitor.py            watchdog + entropy detection + auto-response + scheduled clean snapshots
+├── backup.py             local encryption -> immutable (Object Lock + versioning) S3 snapshots
+├── recover.py            CLI: list / verify / restore verified snapshots
+├── simulate_attack.py    SAFE, sandboxed ransomware-behaviour simulator
+├── demo_data/            created by simulate_attack.py setup
+└── state/                key, baseline, incident, quarantine, evidence (created at runtime)
+```
+
+## Setup
+```bash
+python3 -m venv .venv && source .venv/bin/activate        # Windows: .venv\Scripts\activate
+pip install -r requirements.txt
+cp .env.example .env
+docker compose up -d            # MinIO on :9000 (console :9001, minioadmin/minioadmin)
+```
+No Docker? `pip install "moto[server]" && moto_server -p 9000` is a throw-away S3 mock with Object Lock.
+
+## Demo (three terminals)
+```bash
+# T1 - protect the demo folder
+python simulate_attack.py setup --target demo_data
+python monitor.py --interval 10
+
+# T2 - after the first snapshot line appears: launch the simulated attack
+python simulate_attack.py attack --target demo_data
+
+# T1 shows the alert, the attacker process is SUSPENDED (kill -9 <pid> to end it).
+# T3 - recover
+python recover.py list                      # snapshots + CLEAN / SUSPECT status
+python recover.py verify latest-clean       # optional dry run
+python recover.py restore latest-clean      # verified rollback; encrypted files kept in state/evidence/
+```
+`monitor.py` resumes automatically once `recover.py restore` archives the incident.
+
+## Production hardening checklist
+1. **Key**: copy `state/master.key` to offline media; lose it and the backups are unreadable. Better: wrap it with AWS KMS / a hardware token.
+2. **Real AWS**: leave `S3_ENDPOINT_URL` empty, create the bucket once with admin creds (`python backup.py init`), use `OBJECT_LOCK_MODE=COMPLIANCE`.
+3. **Least-privilege backup credentials** (the host is the thing that gets compromised):
+```json
+{"Version":"2012-10-17","Statement":[
+ {"Effect":"Allow","Action":["s3:PutObject","s3:PutObjectRetention","s3:GetObject","s3:GetObjectVersion","s3:ListBucket","s3:ListBucketVersions","s3:GetBucketObjectLockConfiguration"],
+  "Resource":["arn:aws:s3:::YOUR-BUCKET","arn:aws:s3:::YOUR-BUCKET/*"]},
+ {"Effect":"Deny","Action":["s3:DeleteObject","s3:DeleteObjectVersion","s3:BypassGovernanceRetention","s3:PutBucketVersioning","s3:PutBucketObjectLockConfiguration","s3:DeleteBucket"],
+  "Resource":"*"}]}
+```
+4. Run `recover.py` from a clean machine with the offline key if the host is untrusted.
+
+## Known limitations
+* Process attribution/containment is user-space and best effort; a same-user attacker can undo `chmod`. Pair with EDR / kernel-level controls.
+* Files are processed in memory (`MAX_FILE_MB`, default 256); use chunked AEAD for huge files.
+* Entropy heuristics can false-positive on new, unknown high-entropy file formats - tune `COMPRESSED_EXT`, `FILE_THRESHOLD`, `ENTROPY_THRESHOLD`.
