@@ -1,0 +1,25 @@
+# Copy to .env and edit. Defaults target the local MinIO from docker-compose.yml.
+S3_ENDPOINT_URL=http://localhost:9000     # leave EMPTY for real AWS S3
+S3_BUCKET=rrds-immutable-backups
+S3_REGION=us-east-1
+AWS_ACCESS_KEY_ID=minioadmin
+AWS_SECRET_ACCESS_KEY=minioadmin
+
+OBJECT_LOCK_MODE=GOVERNANCE               # use COMPLIANCE in production (cannot be bypassed, even by root)
+RETENTION_DAYS=1
+
+WATCH_DIR=./demo_data
+STATE_DIR=./state
+# KEY_FILE=/media/usb/rrds-master.key     # keep an OFFLINE copy of the master key!
+
+# Detection tuning
+ENTROPY_THRESHOLD=7.2
+ENTROPY_JUMP=2.0
+WINDOW_SECONDS=10
+FILE_THRESHOLD=5
+BACKUP_INTERVAL=30
+
+# alert | suspend | kill   (what to do to the suspected process)
+RESPONSE_ACTION=suspend
+LOCKDOWN=true                              # make watched files read-only on detection
+ALERT_WEBHOOK_URL=                         # optional Slack-compatible webhook
